@@ -19,9 +19,11 @@ This project uses a structured development workflow via Claude Code commands:
 | `/create-prd` | Create Product Requirements Document | New features, significant changes |
 | `/create-techspec` | Create Technical Specification | After PRD is complete |
 | `/create-tasks` | Break down into implementation tasks | After TechSpec is complete |
-| `/execute-task` | Implement a single task | During implementation phase |
-| `/execute-review` | Code review | After implementation is complete |
-| `/execute-qa` | Quality assurance testing | After review passes |
+| `/execute-task` | Implement a single task | During implementation phase (sequential) |
+| `/execute-tasks-parallel` | Implement tasks in parallel with Agent Teams | During implementation phase (parallel) |
+| `/execute-review` | Code review | After implementation (sequential) |
+| `/execute-qa` | Quality assurance testing | After implementation (sequential) |
+| `/review-and-qa` | Parallel code review + QA with Agent Teams | After implementation (parallel) |
 | `/execute-bugfix` | Fix bugs found during QA | After QA documents bugs |
 
 ### Choosing the right workflow
@@ -31,10 +33,17 @@ This project uses a structured development workflow via Claude Code commands:
 /fix <ticket description>
 ```
 
-**Complex features** (new functionality, multiple components):
+**Complex features — sequential** (safe, lower token cost):
 ```
 /create-prd → /create-techspec → /create-tasks → /execute-task (repeat) → /execute-review → /execute-qa → /execute-bugfix (if needed)
 ```
+
+**Complex features — parallel with Agent Teams** (faster, higher token cost):
+```
+/create-prd → /create-techspec → /create-tasks → /execute-tasks-parallel → /review-and-qa → /execute-bugfix (if needed)
+```
+
+> **Note:** Agent Teams requires `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in settings.json. Parallel commands fall back to sequential if not enabled.
 
 ## Project-Specific Section
 

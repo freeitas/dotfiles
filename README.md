@@ -55,7 +55,7 @@ For simple, well-defined tickets that touch 1-4 files and need no architectural 
 
 **When to escalate:** If the fix grows beyond 4 files or needs architectural decisions, `/fix` will recommend switching to the full pipeline.
 
-### Tier 2: Full Pipeline
+### Tier 2: Full Pipeline (Sequential)
 
 For complex features, multi-component work, or anything requiring coordination.
 
@@ -64,6 +64,32 @@ For complex features, multi-component work, or anything requiring coordination.
 ```
 
 Each phase produces an artifact that feeds the next. All artifacts are stored in `./tasks/prd-[feature-name]/`.
+
+### Tier 3: Full Pipeline with Agent Teams (Parallel)
+
+Same pipeline, but the implementation and review/QA phases run in parallel using Agent Teams. Faster execution, higher token cost.
+
+```
+/create-prd → /create-techspec → /create-tasks → /execute-tasks-parallel → /review-and-qa → /execute-bugfix
+```
+
+**Requirements:** Agent Teams must be enabled:
+```json
+// ~/.claude/settings.json
+{
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  }
+}
+```
+
+**When to use Tier 3 over Tier 2:**
+- 5+ independent tasks that can run in parallel
+- Frontend and backend tasks with no shared files
+- You want review and QA to cross-check each other's findings
+- You're willing to spend ~3x tokens for speed
+
+Both parallel commands fall back to their sequential equivalents if Agent Teams is not enabled.
 
 ---
 
@@ -157,6 +183,66 @@ Each phase produces an artifact that feeds the next. All artifacts are stored in
 - Always runs task-reviewer at the end
 
 > **Note:** The task-reviewer is a **subagent** (defined in `agents/task-reviewer.md`), not a slash command. It runs automatically as a separate Claude session after each task, reviewing the implementation against code standards and generating a `[num]_task_review.md` artifact. See [Agents](#agents) below.
+
+---
+
+### `/execute-tasks-parallel` — Parallel Task Implementation (Agent Teams)
+
+**Purpose:** Implement multiple tasks simultaneously using Agent Teams. The lead coordinates, teammates implement.
+
+**Prerequisites:** Completed task files + Agent Teams enabled
+
+**Process:**
+1. Reads ALL task files and maps dependencies
+2. Groups independent tasks into parallel batches (no shared files allowed)
+3. Presents the batch plan for your approval
+4. Creates an agent team (max 5 teammates)
+5. Executes batches in dependency order — parallel within each batch
+6. Each teammate requires plan approval before implementing
+7. Runs full test suite after all batches complete
+8. Cleans up the team
+
+**Key rules:**
+- Teammates must NOT edit the same files
+- Plan approval required before each teammate starts
+- Dependencies respected — sequential between batches, parallel within
+- Falls back to sequential `/execute-task` if Agent Teams is not enabled
+
+**Example batch plan:**
+```
+Batch 1 (parallel): Task 1 (backend models), Task 4 (frontend types)
+Batch 2 (parallel): Task 2 (backend API), Task 5 (frontend components)
+Batch 3 (sequential): Task 6 (integration tests — depends on 2 + 5)
+```
+
+---
+
+### `/review-and-qa` — Parallel Review + QA (Agent Teams)
+
+**Purpose:** Run code review and QA testing simultaneously with cross-checking between teammates.
+
+**Prerequisites:** Completed implementation + Agent Teams enabled + application running
+
+**Process:**
+1. Validates prerequisites (PRD, TechSpec, Tasks, git changes, running app)
+2. Spawns 2 teammates: **Reviewer** and **QA Engineer**
+3. Both work simultaneously on their respective skills
+4. After initial pass, teammates share findings and cross-check each other
+5. Lead synthesizes a unified verdict
+6. Generates both review and QA reports
+
+**Key rules:**
+- Cross-checking is mandatory — each teammate reviews the other's findings
+- Unified verdict requires BOTH review and QA to pass
+- Falls back to sequential `/execute-review` then `/execute-qa` if Agent Teams is not enabled
+
+**Verdicts:**
+- **APPROVED**: Both review and QA pass
+- **APPROVED WITH OBSERVATIONS**: Minor non-blocking issues
+- **NEEDS BUGFIX**: QA found functional bugs → generates `bugs.md`
+- **CHANGES REQUESTED**: Review found critical code issues
+
+**Output:** Review report + QA report + bugs.md (if any)
 
 ---
 
@@ -343,6 +429,8 @@ Claude shows you a high-level task list:
 You approve. Claude generates `tasks.md` + individual task files.
 
 ### 4. Execute Tasks
+
+**Option A — Sequential** (one at a time):
 ```
 > /execute-task 1
 > /execute-task 2
@@ -351,17 +439,26 @@ You approve. Claude generates `tasks.md` + individual task files.
 ```
 Each task is implemented, tested, and reviewed by the task-reviewer agent.
 
-### 5. Code Review
+**Option B — Parallel with Agent Teams** (all at once):
+```
+> /execute-tasks-parallel
+```
+Claude analyzes dependencies, groups independent tasks, presents a batch plan for approval, spawns teammates, and executes in parallel. Faster, but uses more tokens.
+
+### 5. Review + QA
+
+**Option A — Sequential** (review first, then QA):
 ```
 > /execute-review
-```
-Claude reviews the full branch diff against the Tech Spec and project rules. Generates a review report.
-
-### 6. QA
-```
 > /execute-qa
 ```
-Claude runs E2E tests via Playwright, checks accessibility, captures screenshots. If bugs are found, they go into `bugs.md`.
+Claude reviews the full branch diff, then runs QA separately.
+
+**Option B — Parallel with Agent Teams** (both at once):
+```
+> /review-and-qa
+```
+Claude spawns a Reviewer and QA teammate that work simultaneously and cross-check each other's findings. Generates unified verdict.
 
 ### 7. Bugfix (if needed)
 ```
@@ -420,8 +517,10 @@ dotfiles/
 │   ├── create-techspec.md
 │   ├── create-tasks.md
 │   ├── execute-task.md
+│   ├── execute-tasks-parallel.md       # Agent Teams: parallel task execution
 │   ├── execute-review.md
 │   ├── execute-qa.md
+│   ├── review-and-qa.md                # Agent Teams: parallel review + QA
 │   ├── execute-bugfix.md
 │   └── fix.md
 └── skills/                             # Detailed procedural skills
@@ -450,8 +549,12 @@ dotfiles/
     │   └── assets/bugfix-report-template.md
     ├── fix/
     │   └── SKILL.md
-    └── task-review/                    # Used by task-reviewer agent
-        ├── SKILL.md
-        ├── assets/review-artifact-template.md
-        └── references/code-standards.md
+    ├── task-review/                    # Used by task-reviewer agent
+    │   ├── SKILL.md
+    │   ├── assets/review-artifact-template.md
+    │   └── references/code-standards.md
+    ├── execute-tasks-parallel/         # Agent Teams: parallel execution
+    │   └── SKILL.md
+    └── review-and-qa/                  # Agent Teams: parallel review + QA
+        └── SKILL.md
 ```
